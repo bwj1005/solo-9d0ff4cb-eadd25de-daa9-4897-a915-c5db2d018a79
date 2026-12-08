@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "connection_id": "conn-20261208-nogoaway",
+  "captured_at": "2026-12-08T04:00:00Z",
+  "goaways": [],
+  "labels": [
+    {"stream_id": 3, "label": "WAYBILL|order=N-01|barcode=6903001|addr=Qingdao", "completed": false, "receipt": null},
+    {"stream_id": 5, "label": "WAYBILL|order=N-02|barcode=6903002|addr=Jinan",  "completed": true,
+     "receipt": {"job_id": "J-old-n5", "status": "ok", "at": "2026-12-08T03:55:00Z"}}
+  ]
+}

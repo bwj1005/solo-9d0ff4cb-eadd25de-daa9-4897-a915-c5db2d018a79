@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "connection_id": "conn-20261208-001",
+  "captured_at": "2026-12-08T02:10:00Z",
+  "goaways": [
+    {"last_stream_id": 17, "error_code": 0, "reason": "graceful shutdown", "at": "2026-12-08T02:09:57Z"}
+  ],
+  "labels": [
+    {
+      "stream_id": 3,
+      "label": "WAYBILL|order=A-1001|barcode=6901001|addr=Shanghai",
+      "completed": true,
+      "receipt": {"job_id": "J-old-3", "status": "ok", "at": "2026-12-08T02:05:11Z"}
+    },
+    {
+      "stream_id": 5,
+      "label": "WAYBILL|order=A-1002|barcode=6901002|addr=Hangzhou",
+      "completed": true,
+      "receipt": {"job_id": "J-old-5", "status": "ok", "at": "2026-12-08T02:06:40Z"}
+    },
+    {
+      "stream_id": 9,
+      "label": "WAYBILL|order=A-1003|barcode=6901003|addr=Nanjing",
+      "completed": false,
+      "receipt": null
+    },
+    {
+      "stream_id": 13,
+      "label": "WAYBILL|order=A-1004|barcode=6901004|addr=Suzhou",
+      "completed": false,
+      "receipt": null
+    },
+    {
+      "stream_id": 19,
+      "label": "WAYBILL|order=A-1005|barcode=6901005|addr=Ningbo",
+      "completed": false,
+      "receipt": null
+    },
+    {
+      "stream_id": 21,
+      "label": "WAYBILL|order=A-1006|barcode=6901006|addr=Wuxi",
+      "completed": false,
+      "receipt": null
+    }
+  ]
+}

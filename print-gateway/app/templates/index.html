@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打印网关补发恢复台</title>
+<style>
+  :root { --bd:#d0d7de; --bg:#f6f8fa; --warn:#9a6700; --bad:#cf222e; --ok:#1a7f37; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+         margin: 0; padding: 24px; color: #1f2328; background: var(--bg); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #656d76; font-size: 13px; margin-bottom: 20px; }
+  .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  textarea { width: 100%; height: 150px; font-family: ui-monospace, Menlo, Consolas, monospace;
+             font-size: 12px; border: 1px solid var(--bd); border-radius: 6px; padding: 8px; }
+  button { border: 1px solid var(--bd); background: #f6f8fa; border-radius: 6px;
+           padding: 6px 14px; cursor: pointer; font-size: 13px; margin-right: 8px; }
+  button:hover { background: #eef1f4; }
+  button.primary { background: #0969da; border-color: #0969da; color: #fff; }
+  button.primary:hover { background: #0860c7; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid var(--bd); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--bg); white-space: nowrap; }
+  td.label { max-width: 320px; word-break: break-all; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .pill.reprintable { background: #dafbe1; color: var(--ok); }
+  .pill.held { background: #fff8c5; color: var(--warn); }
+  .pill.done { background: #eaeef2; color: #57606a; }
+  .pill.PENDING, .pill.ENQUEUED, .pill.SENDING { background: #ddf4ff; color: #0969da; }
+  .pill.SUCCESS { background: #dafbe1; color: var(--ok); }
+  .pill.FAILED, .pill.ERROR { background: #ffebe9; color: var(--bad); }
+  .pill.UNKNOWN { background: #fff8c5; color: var(--warn); }
+  .muted { color: #656d76; font-size: 12px; }
+  .err { color: var(--bad); font-size: 13px; white-space: pre-wrap; }
+  .ok-msg { color: var(--ok); font-size: 13px; }
+  .meta-grid { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; }
+  .meta-grid b { display: block; color: #656d76; font-weight: normal; font-size: 12px; }
+  #msg { margin-top: 8px; min-height: 20px; }
+  .legend span { margin-right: 14px; font-size: 12px; color: #57606a; }
+</style>
+</head>
+<body>
+<h1>打印网关补发恢复台</h1>
+<div class="sub">导入单条 HTTP/2 连接的已解码记录；仅「流号 &gt; 最小 GOAWAY 末流号且无完成回执」的标签可补发，同流重复点击只发送一次。</div>
+
+<div class="card">
+  <b>1. 导入已解码连接记录（JSON）</b>
+  <div style="margin:8px 0">
+    <button id="loadSample" type="button">载入样例记录</button>
+    <span class="muted">也可直接粘贴记录后导入</span>
+  </div>
+  <textarea id="recordInput" placeholder='{"connection_id":"...","goaways":[{"last_stream_id":17}],"labels":[...]}'></textarea>
+  <div style="margin-top:8px">
+    <button class="primary" id="importBtn" type="button">导入记录</button>
+  </div>
+  <div id="importMsg"></div>
+</div>
+
+<div class="card">
+  <b>2. 连接与补发清单</b>
+  <div id="meta" class="meta-grid" style="margin:10px 0"></div>
+  <div style="margin-bottom:8px">
+    <button class="primary" id="reprintBtn" type="button">补发勾选项</button>
+    <button id="refreshBtn" type="button">刷新等待中回执</button>
+    <label style="font-size:13px;margin-left:8px">
+      <input type="checkbox" id="autoRefresh" checked> 自动刷新（每 2 秒）
+    </label>
+    <span class="legend" style="margin-left:16px">
+      <span>✅ 可补发</span><span>⚠ 留待查单</span><span>▪ 已有回执</span>
+    </span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th><input type="checkbox" id="checkAll"></th>
+        <th>连接 / 流号</th>
+        <th>分类与判定原因</th>
+        <th>标签内容</th>
+        <th>补发状态</th>
+        <th>等待时长(s)</th>
+        <th>打印端 job / 回执</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="rows"><tr><td colspan="8" class="muted">尚未导入记录</td></tr></tbody>
+  </table>
+  <div id="msg"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let entries = [];
+let timer = null;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+async function api(path, opts) {
+  const resp = await fetch(path, {
+    headers: { "Content-Type": "application/json" }, ...opts
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+  return data;
+}
+
+function show(el, text, ok) {
+  el.innerHTML = text ? `<div class="${ok ? "ok-msg" : "err"}">${esc(text)}</div>` : "";
+}
+
+$("loadSample").onclick = async () => {
+  const resp = await fetch("/sample-record.json");
+  $("recordInput").value = await resp.text();
+};
+
+$("importBtn").onclick = async () => {
+  let payload;
+  try { payload = JSON.parse($("recordInput").value); }
+  catch (e) { show($("importMsg"), "JSON 解析失败：" + e.message, false); return; }
+  try {
+    const s = await api("/api/import", { method: "POST", body: JSON.stringify(payload) });
+    show($("importMsg"),
+      `导入成功：连接 ${s.connection_id}，最小末流号=${s.min_last_stream_id ?? "无 GOAWAY"}；` +
+      `共 ${s.total} 笔，可补发 ${s.reprintable}，留待查单 ${s.held}，已有回执 ${s.done}`, true);
+    await loadEntries();
+  } catch (e) { show($("importMsg"), e.message, false); }
+};
+
+async function loadEntries() {
+  const data = await api("/api/entries");
+  entries = data.entries || [];
+  renderMeta(data.meta || []);
+  renderRows();
+}
+
+function renderMeta(meta) {
+  if (!meta.length) { $("meta").innerHTML = '<span class="muted">无</span>'; return; }
+  $("meta").innerHTML = meta.map(m => `
+    <div><b>连接</b>${esc(m.connection_id)}</div>
+    <div><b>GOAWAY 帧</b>${m.goaways.length} 个：${m.goaways.map(g => "末流号 " + g.last_stream_id).join("，") || "—"}</div>
+    <div><b>最小末流号（安全水位）</b>${m.min_last_stream_id ?? "无（全部无回执标签留待查单）"}</div>
+    <div><b>导入时间(UTC)</b>${esc(m.imported_at)}</div>`).join("");
+}
+
+function statePill(e) {
+  const text = {
+    PENDING:"待补发", SENDING:"发送中…", ENQUEUED:"已入队等待回执",
+    SUCCESS:"补发成功", FAILED:"打印失败", UNKNOWN:"结果未知（禁止重发）", ERROR:"发送错误"
+  }[e.state] || e.state;
+  return `<span class="pill ${e.state}">${esc(text)}</span>` +
+         (e.last_error ? `<div class="muted" style="color:#cf222e;margin-top:4px">${esc(e.last_error)}</div>` : "");
+}
+
+function renderRows() {
+  if (!entries.length) {
+    $("rows").innerHTML = '<tr><td colspan="8" class="muted">尚未导入记录</td></tr>';
+    return;
+  }
+  $("rows").innerHTML = entries.map(e => {
+    const checkable = e.classification === "reprintable" && e.state === "PENDING";
+    const receipt = e.receipt ? JSON.stringify(e.receipt)
+      : (e.had_receipt ? "原始记录已含完成回执" : "—");
+    return `<tr>
+      <td><input type="checkbox" class="pick" data-key="${esc(e.key)}" ${checkable ? "" : "disabled"}></td>
+      <td>${esc(e.connection_id)}<br><b>流 ${e.stream_id}</b></td>
+      <td><span class="pill ${e.classification}">${
+          {reprintable:"可补发", held:"留待查单", done:"已有回执"}[e.classification]}</span>
+        <div class="muted" style="margin-top:4px">${esc(e.reason)}</div></td>
+      <td class="label">${esc(e.label)}</td>
+      <td>${statePill(e)}<div class="muted" style="margin-top:4px">尝试次数：${e.send_attempts}</div></td>
+      <td>${e.wait_seconds ? e.wait_seconds + " s" : "—"}</td>
+      <td>${e.job_id ? esc(e.job_id) + (e.enqueued_at ? "<br><span class='muted'>入队 " + esc(e.enqueued_at) + "</span>" : "") : "—"}
+        <div class="muted" style="margin-top:4px;word-break:break-all">${esc(receipt)}</div></td>
+      <td>${e.state === "PENDING" && e.classification === "reprintable"
+          ? `<button class="one" data-key="${esc(e.key)}">补发</button>`
+          : (e.job_id ? `<button class="rf" data-key="${esc(e.key)}">查回执</button>` : "—")}</td>
+    </tr>`;
+  }).join("");
+
+  document.querySelectorAll("button.one").forEach(b => b.onclick = () => doReprint([b.dataset.key]));
+  document.querySelectorAll("button.rf").forEach(b => b.onclick = () => doRefresh(b.dataset.key));
+}
+
+$("checkAll").onchange = (ev) => {
+  document.querySelectorAll("input.pick:enabled").forEach(c => c.checked = ev.target.checked);
+};
+
+async function doReprint(keys) {
+  if (!keys.length) { show($("msg"), "请先勾选可补发的标签", false); return; }
+  $("reprintBtn").disabled = true;
+  try {
+    const r = await api("/api/reprint", { method: "POST", body: JSON.stringify({ keys }) });
+    const dedup = r.results.filter(x => x.deduped).length;
+    const sent = r.results.filter(x => x.ok && !x.deduped).length;
+    const bad = r.results.filter(x => !x.ok);
+    show($("msg"),
+      `本次处理 ${r.results.length} 笔：新发送 ${sent} 笔，幂等拦截（未重复发送）${dedup} 笔` +
+      (bad.length ? "，失败/未知 " + bad.length + " 笔（见各行状态）" : ""),
+      bad.length === 0);
+    await loadEntries();
+  } catch (e) { show($("msg"), e.message, false); }
+  finally { $("reprintBtn").disabled = false; }
+}
+
+$("reprintBtn").onclick = () => {
+  const keys = [...document.querySelectorAll("input.pick:checked")].map(c => c.dataset.key);
+  doReprint(keys);
+};
+
+async function doRefresh(key) {
+  try {
+    await api("/api/refresh", { method: "POST", body: JSON.stringify({ key }) });
+    await loadEntries();
+  } catch (e) { show($("msg"), e.message, false); }
+}
+
+$("refreshBtn").onclick = async () => {
+  const waiting = entries.filter(e => ["ENQUEUED", "UNKNOWN"].includes(e.state) && e.job_id);
+  for (const e of waiting) await doRefresh(e.key);
+  show($("msg"), `已刷新 ${waiting.length} 笔等待中/未知的回执（不会重新发送）`, true);
+};
+
+function tick() {
+  if (!$("autoRefresh").checked) return;
+  const waiting = entries.filter(e => e.state === "ENQUEUED" && e.job_id);
+  if (waiting.length) waiting.forEach(e => doRefresh(e.key));
+}
+timer = setInterval(tick, 2000);
+loadEntries().catch(e => show($("msg"), e.message, false));
+</script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+services:
+  gateway:
+    build: .
+    image: print-gateway:local
+    command:
+      - gunicorn
+      - --bind
+      - 0.0.0.0:8080
+      - --workers
+      - "1"
+      - --threads
+      - "8"
+      - --timeout
+      - "120"
+      - app.gateway:app
+    ports:
+      - "8080:8080"
+    environment:
+      # 容器内通过服务名 printer 访问样例打印端
+      PRINTER_URL: http://printer:8081/print
+      JOB_URL_TPL: http://printer:8081/jobs/{job_id}
+      HTTP_TIMEOUT: "3"
+    volumes:
+      - ./sample-data:/srv/print-gateway/sample-data:ro
+    depends_on:
+      - printer
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  printer:
+    image: print-gateway:local
+    build: .
+    command:
+      - gunicorn
+      - --bind
+      - 0.0.0.0:8081
+      - --workers
+      - "1"
+      - --threads
+      - "8"
+      - --timeout
+      - "120"
+      - app.printer:app
+    ports:
+      - "8081:8081"
+    environment:
+      PRINTER_DELAY: "2"
+      # 置 1 可模拟打印端挂起，制造补发超时（结果未知）
+      PRINTER_HANG: "0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8081/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
